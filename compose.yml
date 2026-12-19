@@ -1,0 +1,49 @@
+# Production. Values come from .env next to this file (see .env.production.example).
+# Traefik (network "proxy") and MySQL 8.4 (network "db", host "mysql") run separately.
+# No queue or scheduler service: the code has no queued jobs and no active schedule.
+
+services:
+  app:
+    image: ${SITE:?Set SITE in .env}:latest
+    build:
+      context: .
+      target: production
+      args:
+        VITE_APP_NAME: ${VITE_APP_NAME:-HalalPass}
+    env_file: .env
+    restart: unless-stopped
+    environment:
+      AUTORUN_ENABLED: "true"
+      # Only ever run plain "migrate --force" at startup: never fresh/refresh, never seeders.
+      AUTORUN_LARAVEL_MIGRATION_MODE: default
+      AUTORUN_LARAVEL_MIGRATION_SEED: "false"
+      PHP_OPCACHE_ENABLE: "1"
+    volumes:
+      # User uploads (certificates, signatures, audit exports) live here.
+      - storage:/var/www/html/storage/app
+    networks:
+      - proxy
+      - db
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--show-error", "http://localhost:8080/up"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - traefik.http.routers.${SITE}.rule=Host(`${DOMAIN:?Set DOMAIN in .env}`)
+      - traefik.http.routers.${SITE}.entrypoints=websecure
+      - traefik.http.routers.${SITE}.tls.certresolver=le
+      - traefik.http.routers.${SITE}.service=${SITE}
+      - traefik.http.services.${SITE}.loadbalancer.server.port=8080
+
+volumes:
+  storage:
+
+networks:
+  proxy:
+    external: true
+  db:
+    external: true

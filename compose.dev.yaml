@@ -1,0 +1,89 @@
+# Local development in Docker (optional, Herd keeps working as before).
+#   docker compose -f compose.dev.yaml up -d --build
+#   App:   http://localhost:8088
+#   Vite:  http://localhost:5174 (hot reload)
+#   MySQL: 127.0.0.1:33061  (db/user halalshield, password "secret")
+#
+# Your normal .env is reused; the variables below override it inside the containers only,
+# so Herd still uses its own database settings from .env.
+
+name: halalshield-dev
+
+x-dev-env: &dev-env
+  APP_ENV: local
+  APP_DEBUG: "true"
+  APP_URL: http://localhost:8088
+  DB_CONNECTION: mysql
+  DB_HOST: mysql
+  DB_PORT: "3306"
+  DB_DATABASE: halalshield
+  DB_USERNAME: halalshield
+  DB_PASSWORD: secret
+
+services:
+  app:
+    build:
+      context: .
+      target: base
+    environment:
+      <<: *dev-env
+      AUTORUN_ENABLED: "true"
+      AUTORUN_LARAVEL_MIGRATION_MODE: default
+      AUTORUN_LARAVEL_MIGRATION_SEED: "false"
+      # Never cache anything into the shared bootstrap/cache: Herd would pick it up.
+      # (Each flag must be off: with only OPTIMIZE off the image still caches one by one.)
+      AUTORUN_LARAVEL_OPTIMIZE: "false"
+      AUTORUN_LARAVEL_CONFIG_CACHE: "false"
+      AUTORUN_LARAVEL_ROUTE_CACHE: "false"
+      AUTORUN_LARAVEL_VIEW_CACHE: "false"
+      AUTORUN_LARAVEL_EVENT_CACHE: "false"
+      # public/storage is Herd's symlink; leave it alone.
+      AUTORUN_LARAVEL_STORAGE_LINK: "false"
+      PHP_OPCACHE_ENABLE: "0"
+    volumes:
+      - .:/var/www/html
+    ports:
+      - "8088:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  vite:
+    build:
+      context: .
+      target: node-php
+    working_dir: /app
+    init: true
+    # LARAVEL_SAIL makes laravel-vite-plugin listen on 0.0.0.0 and write "localhost" to public/hot.
+    environment:
+      <<: *dev-env
+      LARAVEL_SAIL: "1"
+      VITE_PORT: "5174"
+    command: sh -c "npm ci --no-audit --no-fund && exec node_modules/.bin/vite"
+    volumes:
+      - .:/app
+      # Linux binaries for node_modules, kept apart from the macOS ones Herd uses.
+      - node_modules:/app/node_modules
+    ports:
+      - "5174:5174"
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: halalshield
+      MYSQL_USER: halalshield
+      MYSQL_PASSWORD: secret
+      MYSQL_ROOT_PASSWORD: secret
+    ports:
+      - "127.0.0.1:33061:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  node_modules:
+  mysql-data:

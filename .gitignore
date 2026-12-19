@@ -26,3 +26,12 @@ yarn-error.log
 /.nova
 /.vscode
 /.zed
+
+# Secrets and data exports: never commit
+.env.*
+!.env.example
+!.env.production.example
+*.sql
+*.sql.gz
+*.sqlite
+*.sqlite-journal
