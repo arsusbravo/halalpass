@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useTrans } from '@/composables/useTrans';
+import { getCsrfToken } from '@/composables/useCsrf';
 import { ref, watch } from 'vue';
 
 const { t } = useTrans();
@@ -7,6 +8,9 @@ const showAdvanced = ref(false);
 const suggestions = ref<Array<{ name: string; brand: string | null; sh_number: string; halal_risk_level: string; category: string }>>([]);
 const showSuggestions = ref(false);
 const searchTimeout = ref<ReturnType<typeof setTimeout> | null>(null);
+
+const aiSuggestion = ref<{ risk_level: string; reason: string } | null>(null);
+const aiClassifying = ref(false);
 
 const props = defineProps<{
     form: {
@@ -76,6 +80,31 @@ function pickSuggestion(item: typeof suggestions.value[0]) {
 function hideSuggestions() {
     setTimeout(() => { showSuggestions.value = false; }, 200);
 }
+
+async function classifyWithAi() {
+    const name = props.form.name.trim();
+    if (name.length < 2 || aiSuggestion.value) return;
+    aiClassifying.value = true;
+    try {
+        const res = await fetch('/ai/classify-ingredient', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': getCsrfToken(), 'Accept': 'application/json' },
+            body: JSON.stringify({ name }),
+        });
+        if (res.ok) {
+            aiSuggestion.value = await res.json();
+        }
+    } catch { /* silent fail */ } finally {
+        aiClassifying.value = false;
+    }
+}
+
+function onNameBlur() {
+    hideSuggestions();
+    classifyWithAi();
+}
+
+watch(() => props.form.name, () => { aiSuggestion.value = null; });
 </script>
 
 <template>
@@ -87,7 +116,7 @@ function hideSuggestions() {
                 v-model="form.name"
                 @input="onNameInput"
                 @focus="onNameInput"
-                @blur="hideSuggestions"
+                @blur="onNameBlur"
                 type="text"
                 required
                 autocomplete="off"
@@ -127,6 +156,26 @@ function hideSuggestions() {
                 <option value="high_risk">{{ t('High Risk — Certificate Mandatory') }}</option>
             </select>
             <p class="mt-1 text-xs text-gray-400">{{ t(riskHelp[form.halal_risk_level]) }}</p>
+
+            <!-- AI risk suggestion -->
+            <div v-if="aiClassifying" class="mt-2 flex items-center gap-1.5 text-xs text-violet-600">
+                <svg class="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/></svg>
+                {{ t('AI is analyzing...') }}
+            </div>
+            <div v-if="aiSuggestion && !aiClassifying" class="mt-2 flex items-center justify-between gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-2 dark:border-violet-800 dark:bg-violet-950/30">
+                <div>
+                    <p class="text-xs font-semibold text-violet-700 dark:text-violet-300">
+                        AI suggests:
+                        <span :class="{ 'text-emerald-600': aiSuggestion.risk_level === 'no_risk', 'text-blue-600': aiSuggestion.risk_level === 'low_risk', 'text-amber-600': aiSuggestion.risk_level === 'medium_risk', 'text-red-600': aiSuggestion.risk_level === 'high_risk' }">
+                            {{ aiSuggestion.risk_level.replace('_', ' ') }}
+                        </span>
+                    </p>
+                    <p class="mt-0.5 text-xs text-violet-600 dark:text-violet-400">{{ aiSuggestion.reason }}</p>
+                </div>
+                <button type="button" @click="form.halal_risk_level = aiSuggestion!.risk_level; aiSuggestion = null" class="shrink-0 rounded-md bg-violet-600 px-3 py-1 text-xs font-semibold text-white hover:bg-violet-700">
+                    {{ t('Apply') }}
+                </button>
+            </div>
         </div>
 
         <!-- ============================================ -->

@@ -146,6 +146,49 @@ class SjphController extends Controller
         return $pdf->download($filename);
     }
 
+    public function saveSection(Request $request, Facility $facility): \Illuminate\Http\JsonResponse
+    {
+        $companyId = $request->user()->activeCompanyId();
+        abort_if($facility->company_id !== $companyId, 403);
+
+        $aiSections = [
+            'kebijakan_halal',
+            'prosedur_aktivitas_kritis',
+            'kemampuan_telusur',
+            'penanganan_produk_tidak_halal',
+            'audit_internal',
+            'kaji_ulang_manajemen',
+        ];
+
+        $validated = $request->validate([
+            'section'     => 'required|string|in:' . implode(',', $aiSections),
+            'data'        => 'required|array',
+            'data.text'   => 'required|string|max:10000',
+        ]);
+
+        $document = SjphDocument::firstOrCreate(
+            [
+                'company_id'  => $companyId,
+                'facility_id' => $facility->id,
+                'status'      => 'draft',
+            ],
+            ['version' => 1]
+        );
+
+        if (! in_array($document->status, ['draft', 'in_review'])) {
+            $document = SjphDocument::create([
+                'company_id'  => $companyId,
+                'facility_id' => $facility->id,
+                'status'      => 'draft',
+                'version'     => ($document->version ?? 1) + 1,
+            ]);
+        }
+
+        $document->update([$validated['section'] => json_encode($validated['data'])]);
+
+        return response()->json(['success' => true]);
+    }
+
     /**
      * Build the SJPH PDF for a facility.
      * Public so AuditExportService can call it.

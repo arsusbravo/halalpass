@@ -2,19 +2,89 @@
 import { Head, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useTrans } from '@/composables/useTrans';
+import { getCsrfToken } from '@/composables/useCsrf';
 import FlashMessage from '@/components/FlashMessage.vue';
 import HalalStatusBadge from '@/components/HalalStatusBadge.vue';
 import { type BreadcrumbItem } from '@/types';
+import { ref } from 'vue';
 
 const { t } = useTrans();
 
 const props = defineProps<{
     facility: { id: number; name: string; code: string | null };
-    document: { id: number; status: string } | null;
+    document: { id: number; status: string; kebijakan_halal?: string | null; prosedur_aktivitas_kritis?: string | null; kemampuan_telusur?: string | null; penanganan_produk_tidak_halal?: string | null; audit_internal?: string | null; kaji_ulang_manajemen?: string | null } | null;
     teamMembers: Array<{ name: string; position: string; role: string }>;
     trainings: Array<{ date: string; topic: string; provider: string; attendees: string }>;
     stats: { ingredients: number; ingredients_with_cert: number; products: number };
 }>();
+
+const AI_SECTION_CONFIG = [
+    { key: 'kebijakan_halal',               label: '1. Kebijakan Halal' },
+    { key: 'prosedur_aktivitas_kritis',     label: '7. Prosedur Aktivitas Kritis' },
+    { key: 'kemampuan_telusur',             label: '8. Kemampuan Telusur' },
+    { key: 'penanganan_produk_tidak_halal', label: '9. Penanganan Produk Tidak Halal' },
+    { key: 'audit_internal',               label: '10. Audit Internal' },
+    { key: 'kaji_ulang_manajemen',         label: '11. Kaji Ulang Manajemen' },
+] as const;
+
+type AiSectionKey = typeof AI_SECTION_CONFIG[number]['key'];
+
+function parseSavedText(raw: string | null | undefined): string {
+    if (!raw) return '';
+    try { const p = JSON.parse(raw); return p?.text ?? ''; } catch { return ''; }
+}
+
+const sectionTexts = ref<Record<AiSectionKey, string>>({
+    kebijakan_halal:                parseSavedText(props.document?.kebijakan_halal),
+    prosedur_aktivitas_kritis:      parseSavedText(props.document?.prosedur_aktivitas_kritis),
+    kemampuan_telusur:              parseSavedText(props.document?.kemampuan_telusur),
+    penanganan_produk_tidak_halal:  parseSavedText(props.document?.penanganan_produk_tidak_halal),
+    audit_internal:                 parseSavedText(props.document?.audit_internal),
+    kaji_ulang_manajemen:           parseSavedText(props.document?.kaji_ulang_manajemen),
+});
+const sectionGenerating = ref<Partial<Record<AiSectionKey, boolean>>>({});
+const sectionSaving     = ref<Partial<Record<AiSectionKey, boolean>>>({});
+const sectionError      = ref<Partial<Record<AiSectionKey, string>>>({});
+
+async function generateSection(key: AiSectionKey) {
+    sectionGenerating.value[key] = true;
+    sectionError.value[key] = undefined;
+    try {
+        const res = await fetch('/ai/generate-sjph-section', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': getCsrfToken(), 'Accept': 'application/json' },
+            body: JSON.stringify({ section: key, facility_id: props.facility.id }),
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            sectionError.value[key] = err.error ?? t('AI generation failed.');
+        } else {
+            const data = await res.json();
+            sectionTexts.value[key] = data.text;
+        }
+    } catch {
+        sectionError.value[key] = t('AI service unavailable.');
+    } finally {
+        sectionGenerating.value[key] = false;
+    }
+}
+
+async function saveSectionText(key: AiSectionKey) {
+    sectionSaving.value[key] = true;
+    sectionError.value[key] = undefined;
+    try {
+        const res = await fetch(`/sjph/${props.facility.id}/save-section`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': getCsrfToken(), 'Accept': 'application/json' },
+            body: JSON.stringify({ section: key, data: { text: sectionTexts.value[key] } }),
+        });
+        if (!res.ok) sectionError.value[key] = t('Save failed. Please try again.');
+    } catch {
+        sectionError.value[key] = t('Save failed.');
+    } finally {
+        sectionSaving.value[key] = false;
+    }
+}
 
 const breadcrumbs: BreadcrumbItem[] = [
     { title: 'Dashboard', href: '/dashboard' },
@@ -166,6 +236,48 @@ function download() {
                                 <label class="mb-1 block text-xs text-gray-500">{{ t('Attendees') }}</label>
                                 <input v-model="tr.attendees" type="text" :placeholder="t('e.g. All halal team members')" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" />
                             </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- AI Document Sections -->
+            <div class="mb-6 rounded-xl border border-sidebar-border/70 bg-white dark:border-sidebar-border dark:bg-gray-900">
+                <div class="border-b border-gray-100 px-5 py-4 dark:border-gray-800">
+                    <h3 class="font-semibold text-gray-900 dark:text-gray-100">{{ t('AI Document Sections') }}</h3>
+                    <p class="mt-1 text-xs text-gray-500">{{ t('Generate formal BPJPH-compliant Indonesian text for each section. Review and edit before saving.') }}</p>
+                </div>
+                <div class="divide-y divide-gray-100 dark:divide-gray-800">
+                    <div v-for="section in AI_SECTION_CONFIG" :key="section.key" class="p-5">
+                        <div class="mb-3 flex items-center justify-between gap-3">
+                            <h4 class="text-sm font-semibold text-gray-800 dark:text-gray-200">{{ section.label }}</h4>
+                            <button
+                                type="button"
+                                @click="generateSection(section.key)"
+                                :disabled="sectionGenerating[section.key]"
+                                class="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-violet-300 px-3 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-50 dark:border-violet-700 dark:text-violet-400 dark:hover:bg-violet-950/30"
+                            >
+                                <svg v-if="sectionGenerating[section.key]" class="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/></svg>
+                                {{ sectionGenerating[section.key] ? t('Generating...') : (sectionTexts[section.key] ? t('Regenerate') : t('Generate with AI')) }}
+                            </button>
+                        </div>
+                        <p v-if="sectionError[section.key]" class="mb-2 text-xs text-amber-600">{{ sectionError[section.key] }}</p>
+                        <textarea
+                            v-if="sectionTexts[section.key]"
+                            v-model="sectionTexts[section.key]"
+                            rows="8"
+                            class="w-full rounded-lg border border-gray-200 px-3 py-2 font-sans text-sm leading-relaxed dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100"
+                        />
+                        <p v-else class="text-xs italic text-gray-400">{{ t('Click "Generate with AI" to create formal Indonesian compliance text for this section.') }}</p>
+                        <div v-if="sectionTexts[section.key]" class="mt-2 flex justify-end">
+                            <button
+                                type="button"
+                                @click="saveSectionText(section.key)"
+                                :disabled="sectionSaving[section.key]"
+                                class="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                            >
+                                {{ sectionSaving[section.key] ? t('Saving...') : t('Save') }}
+                            </button>
                         </div>
                     </div>
                 </div>

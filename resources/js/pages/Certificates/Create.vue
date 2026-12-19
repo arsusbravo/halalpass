@@ -2,6 +2,7 @@
 import { Head, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useTrans } from '@/composables/useTrans';
+import { getCsrfToken } from '@/composables/useCsrf';
 import type { BreadcrumbItem } from '@/types';
 import { computed, ref } from 'vue';
 
@@ -26,6 +27,43 @@ function submit() {
         form.post(`/certificates/${props.certificate!.id}`, { _method: 'put', forceFormData: true } as any);
     } else {
         form.post('/certificates', { forceFormData: true });
+    }
+}
+
+const aiLoading = ref(false);
+const aiError = ref<string | null>(null);
+const isImageFile = computed(() => {
+    if (!form.document) return false;
+    return ['image/jpeg', 'image/png'].includes(form.document.type);
+});
+
+async function extractWithAi() {
+    if (!form.document || !isImageFile.value) return;
+    aiLoading.value = true;
+    aiError.value = null;
+    try {
+        const formData = new FormData();
+        formData.append('image', form.document);
+        const res = await fetch('/ai/extract-certificate', {
+            method: 'POST',
+            headers: { 'X-XSRF-TOKEN': getCsrfToken(), 'Accept': 'application/json' },
+            body: formData,
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            aiError.value = err.error ?? t('AI extraction failed. Please fill in manually.');
+            return;
+        }
+        const data = await res.json();
+        if (data.sh_number)         form.sh_number         = data.sh_number;
+        if (data.issuing_body)      form.issuing_body      = data.issuing_body;
+        if (data.issuing_body_name) form.issuing_body_name = data.issuing_body_name;
+        if (data.issue_date)        form.issue_date        = data.issue_date;
+        if (data.expiry_date)       form.expiry_date       = data.expiry_date;
+    } catch {
+        aiError.value = t('AI service unavailable. Please fill in manually.');
+    } finally {
+        aiLoading.value = false;
     }
 }
 </script>
@@ -63,6 +101,15 @@ function submit() {
                         <input ref="fileInput" type="file" accept=".pdf,.jpg,.jpeg,.png" @change="onFileChange" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm file:mr-3 file:rounded file:border-0 file:bg-emerald-50 file:px-3 file:py-1 file:text-sm file:text-emerald-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" />
                         <p v-if="isEditing && props.certificate?.original_filename" class="mt-1 text-xs text-gray-500">{{ t('Current') }}: {{ props.certificate.original_filename }}</p>
                         <p v-if="form.errors.document" class="mt-1 text-xs text-red-600">{{ form.errors.document }}</p>
+                        <div v-if="isImageFile" class="mt-2 flex items-center gap-2">
+                            <button type="button" @click="extractWithAi" :disabled="aiLoading" class="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-700 disabled:opacity-50">
+                                <svg v-if="aiLoading" class="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8H4z"/></svg>
+                                <svg v-else class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.347.347A3.5 3.5 0 0112 15.5a3.5 3.5 0 01-2.45-1.003l-.347-.347z"/></svg>
+                                {{ aiLoading ? t('Extracting...') : t('Extract with AI') }}
+                            </button>
+                            <span class="text-xs text-gray-400">{{ t('Auto-fills certificate fields from image') }}</span>
+                        </div>
+                        <p v-if="aiError" class="mt-1 text-xs text-amber-600">{{ aiError }}</p>
                     </div>
                     <div class="sm:col-span-2"><label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('Notes') }}</label><textarea v-model="form.notes" rows="2" class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800 dark:text-gray-100" /></div>
                 </div>

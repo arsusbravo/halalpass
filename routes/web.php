@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AiController;
 use App\Http\Controllers\AuditExportController;
 use App\Http\Controllers\CertificateController;
 use App\Http\Controllers\CompanyController;
@@ -96,6 +97,12 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::get('sjph/{facility}/download', [SjphController::class, 'generate'])->name('sjph.download');
         Route::get('sjph/{facility}', [SjphController::class, 'show'])->name('sjph.show');
         Route::post('sjph/{facility}/save', [SjphController::class, 'save'])->name('sjph.save');
+        Route::post('sjph/{facility}/save-section', [SjphController::class, 'saveSection'])->name('sjph.save-section');
+
+        // AI Features
+        Route::post('ai/extract-certificate',   [AiController::class, 'extractCertificate'])->name('ai.extract-certificate');
+        Route::post('ai/classify-ingredient',   [AiController::class, 'classifyIngredient'])->name('ai.classify-ingredient');
+        Route::post('ai/generate-sjph-section', [AiController::class, 'generateSjphSection'])->name('ai.generate-sjph-section');
 
         // Audit Export
         Route::get('export', [AuditExportController::class, 'index'])->name('export.index');
